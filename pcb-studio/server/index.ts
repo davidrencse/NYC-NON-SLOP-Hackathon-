@@ -4,6 +4,7 @@ import { loadEnv, runnerImport, type Plugin } from 'vite'
 import { callGemini, MODELS, resolveApiKey, type GeminiUsage } from './gemini.ts'
 import { readJson, sendJson } from './http.ts'
 import { chassisHandler } from './chassis.ts'
+import { swarmHandler } from './swarm.ts'
 import { resolveResearchHandoff } from './research-handoff.ts'
 import type { ResearchContext } from '../src/ai/researchHandoff.ts'
 
@@ -149,6 +150,7 @@ export function forgeAi(): Plugin {
       const log = (m: string) => server.config.logger.info(`[forge-ai] ${m}`, { timestamp: true })
       server.middlewares.use('/api/generate', makeHandler(() => server.ssrLoadModule(PIPELINE) as Promise<PipelineModule>, log))
       server.middlewares.use('/api/chassis', chassisHandler(() => env, log))
+      server.middlewares.use('/api/swarm', swarmHandler(() => env, log))
     },
     configurePreviewServer(server) {
       const log = (m: string) => server.config.logger.info(`[forge-ai] ${m}`, { timestamp: true })
@@ -162,6 +164,7 @@ export function forgeAi(): Plugin {
         }).then((r) => r.module))
       server.middlewares.use('/api/generate', makeHandler(load, log))
       server.middlewares.use('/api/chassis', chassisHandler(() => env, log))
+      server.middlewares.use('/api/swarm', swarmHandler(() => env, log))
     },
   }
 }

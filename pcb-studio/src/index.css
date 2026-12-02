@@ -84,3 +84,6 @@
 .forge-tag-n { padding: 2px 4px; border-radius: 1px; background: oklch(0.98 0 0); color: oklch(0.08 0 0); font-weight: 700; }
 .forge-tag-sub { color: oklch(0.65 0 0); }
 .forge-tag.is-active { border-color: oklch(1 0 0 / 0.75); background: oklch(0.18 0 0 / 0.96); transform: translateY(-60%) scale(1.04); }
+.forge-tag.is-ghost { border-style: dashed; background: oklch(0.10 0 0 / 0.72); }
+.forge-tag.is-ghost .forge-tag-sub { animation: forge-pulse 1.4s ease-in-out infinite; }
+@keyframes forge-pulse { 50% { opacity: 0.35; } }

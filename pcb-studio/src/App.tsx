@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
-  Box, Boxes, Check, ChevronRight, CircuitBoard, Cpu, Download, Expand, ExternalLink, FileJson,
+  ArrowUp, Box, Boxes, Check, ChevronRight, CircuitBoard, Cpu, Download, Expand, ExternalLink, FileJson,
   Image as ImageIcon, Layers, Loader2, Maximize, Pause, Play, RotateCw, Search, ShieldCheck,
-  ShoppingBag, Tag, Undo2, Wrench, X,
+  ShoppingBag, Sparkles, Tag, Undo2, Wrench, X,
 } from 'lucide-react'
 import { PcbScene } from '@/scene/Scene'
 import {
@@ -20,9 +20,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tip, TooltipProvider } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { ResearchPane } from '@/components/Research'
-import { ScaleSwitch, ScaleTransition, SystemInspector, SystemLibrary } from '@/components/SystemPanels'
-import { hasHandBuiltBody, systemCost, systemFromPrompt, type SystemDesign } from '@/data/system'
-import { storedGeminiKey } from '@/ai/generate'
+import { ScaleSwitch, ScaleTransition, SystemInspector } from '@/components/SystemPanels'
+import { SwarmChip, SystemSidebar } from '@/components/SwarmPanel'
+import { hasProceduralBody, systemCost, systemFromPrompt } from '@/data/system'
+import { startSwarm, stopSwarm } from '@/ai/swarm'
 import { firmwareFor, isController } from '@/data/firmware'
 
 const ease = [0.16, 1, 0.3, 1] as const
@@ -256,12 +257,6 @@ function Toolbar() {
 function Prompt() {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [bodyBusy, setBodyBusy] = useState(false)
-  const bodyController = useRef<AbortController | null>(null)
-  useEffect(() => () => {
-    bodyController.current?.abort()
-    bodyController.current = null
-  }, [])
   const [log, setLog] = useState<GenLog[]>([])
   const [error, setError] = useState<string | null>(null)
   const pending = useStudio((s) => s.pendingPrompt)
@@ -278,44 +273,18 @@ function Prompt() {
   const run = async (override?: string) => {
     const text_ = override ?? text
     if (!text_.trim() || busy) return
-    bodyController.current?.abort()
-    const controller = new AbortController()
-    bodyController.current = controller
-    setBodyBusy(false)
     setBusy(true); setError(null); setLog([])
     // The off-board system follows the brief right away, even before the board arrives.
     const drafted = systemFromPrompt(text_)
     // Rename the PCB at once, so the previous design's board name is not shown while the new one is planned.
-    setStudio({ system: drafted, board: { ...getStudio().board, name: `${drafted.name} board (planning…)` }, scale: 'system', view: '3d', exploded: false, selected: null, device: null })
+    setStudio({ brief: text_, system: drafted, board: { ...getStudio().board, name: `${drafted.name} board (planning…)` }, scale: 'system', view: '3d', exploded: false, selected: null, device: null })
     requestFit()
-    // Generate only unmatched bodies; catalog peripherals retain their existing meshes.
-    void (async () => {
-      if (hasHandBuiltBody(text_)) return
-      setBodyBusy(true)
-      setLog((l) => [...l, { stage: 'body', message: 'Gemini is designing the custom body…' }])
-      const layout = `PCB height above origin: ${drafted.pcbHeight} mm.\nDevices:\n` + drafted.devices.map((d) => `- ${d.label} at x=${d.x}, y=${d.y}, z=${d.z}`).join('\n')
-      try {
-        const response = await fetch('/api/chassis', { method: 'POST', headers: { 'content-type': 'application/json', 'x-gemini-key': storedGeminiKey() }, body: JSON.stringify({ prompt: text_, layout }), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(22_000)]) })
-        if (!response.ok) throw new Error(`Body generation failed (${response.status})`)
-        const j = await response.json() as { parts?: SystemDesign['structure']; reason?: string }
-        // Ignore late answers after a different design or a user edit.
-        if (controller.signal.aborted || getStudio().system !== drafted) return
-        if (j.parts?.length) {
-          const count = j.parts.length
-          setStudio({ system: { ...drafted, form: 'none', structure: j.parts } })
-          requestFit()
-          setLog((l) => [...l.slice(-5), { stage: 'body', message: `Custom body ready (${count} parts)` }])
-        } else if (j.reason !== 'built-in') {
-          setError(j.reason === 'no-key'
-            ? 'Custom body needs a Gemini API key. Showing the local enclosure.'
-            : 'Gemini could not produce a valid body. Showing the local enclosure.')
-        }
-      } catch {
-        if (!controller.signal.aborted && getStudio().system === drafted) setError('Custom body generation failed. Showing the local enclosure.')
-      } finally {
-        if (bodyController.current === controller) setBodyBusy(false)
-      }
-    })()
+    // The chassis swarm designs the body of every brief without a hand-built one; it runs
+    // alongside board generation and never waits for it.
+    if (hasProceduralBody(text_)) {
+      stopSwarm()
+      setStudio({ swarm: null, swarmHover: null })
+    } else void startSwarm(text_)
     try {
       const loader = aiModules['./ai/generate.ts']
       if (!loader) throw new Error('Generation service not installed')
@@ -338,8 +307,25 @@ function Prompt() {
       transition={{ delay: 0.45, duration: 0.6, ease }}
       className="absolute left-1/2 top-4 z-10 w-[min(560px,calc(100%-32px))] -translate-x-1/2"
     >
+      <form
+        onSubmit={(e) => { e.preventDefault(); void run() }}
+        className="flex items-center gap-2 rounded-xl border border-border bg-background/85 p-1.5 pl-3 shadow-2xl backdrop-blur-md focus-within:border-foreground/40"
+      >
+        <Sparkles className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          maxLength={2000}
+          placeholder="Describe any product, e.g. a smart bird feeder with a camera"
+          aria-label="Product brief"
+          className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+        />
+        <Button type="submit" size="sm" disabled={!text.trim() || busy} aria-label="Design it">
+          {busy ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />} Design
+        </Button>
+      </form>
       <AnimatePresence>
-        {(busy || bodyBusy || error) && (
+        {(busy || error) && (
           <motion.div
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
@@ -958,7 +944,7 @@ export default function App() {
       <div className="flex h-dvh flex-col bg-background text-foreground">
         <TopBar />
         <div className="relative flex min-h-0 flex-1">
-          {scale === 'system' ? <SystemLibrary /> : <Library />}
+          {scale === 'system' ? <SystemSidebar /> : <Library />}
           <motion.main
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -967,6 +953,7 @@ export default function App() {
           >
             <PcbScene />
             <Prompt />
+            {scale === 'system' && <SwarmChip />}
             <Toolbar />
             <ScaleTransition />
           </motion.main>

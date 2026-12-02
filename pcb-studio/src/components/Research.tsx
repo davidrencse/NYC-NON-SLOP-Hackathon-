@@ -3,11 +3,12 @@
 // PCB studio without leaving the page. The iframe stays mounted so going
 // back does not wipe the run.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { getStudio, setStudio, useStudio } from '@/state/studio'
+import { getStudio, setResearchOnline, setStudio, useStudio } from '@/state/studio'
 import { activateResearch, isBoardGenerationInFlight, isResearchReference, loadResearch, researchPrompt, type ResearchSnapshot } from '@/ai/researchHandoff'
 
 export function ResearchPane() {
   const mode = useStudio((s) => s.mode)
+  const online = useStudio((s) => s.researchOnline)
   const board = useStudio((s) => s.board)
   const iframe = useRef<HTMLIFrameElement>(null)
   const handoff = useMemo(() => {
@@ -28,6 +29,15 @@ export function ResearchPane() {
     setDownloadUrl(url)
     return () => URL.revokeObjectURL(url)
   }, [handoff])
+
+  // Probe once: without the Python research server the proxy answers with an error page.
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch('/research/', { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) })
+      .then((r) => { if (!controller.signal.aborted) setResearchOnline(r.ok) })
+      .catch(() => { if (!controller.signal.aborted) setResearchOnline(false) })
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     let controller: AbortController | null = null
@@ -66,12 +76,13 @@ export function ResearchPane() {
 
   return (
     <>
-    <iframe
+    {mode === 'research' && online === null && <div className="fixed inset-0 z-40 bg-[#050505]" aria-busy="true" />}
+    {online && <iframe
       ref={iframe}
       title="FORGE research and engineering studio"
       src={new URLSearchParams(location.search).get('run') === 'sample' ? '/research/?run=sample' : '/research/'}
       className={mode === 'research' ? 'fixed inset-0 z-40 h-dvh w-full border-0 bg-[#050505]' : 'hidden'}
-    />
+    />}
     {(loading || handoffError) && <p role={handoffError ? 'alert' : 'status'} className="fixed bottom-16 right-4 z-50 max-w-md rounded-lg border border-white/20 bg-black p-3 text-sm text-white">
       {handoffError || 'Loading saved research evidence…'}
     </p>}
@@ -81,7 +92,7 @@ export function ResearchPane() {
       <p>{handoff.snapshot.parts.length} selected parts · Research proofs: {handoff.snapshot.research_verification?.status ?? 'not run'}</p>
       {downloadUrl && <a className="mt-2 block underline" href={downloadUrl} download={`research-${handoff.snapshot.research_id}.json`}>Download saved research bundle</a>}
     </details>}
-    {mode === 'research' && (
+    {mode === 'research' && online && (
       <button
         type="button"
         onClick={() => setStudio({ mode: 'engineer' })}

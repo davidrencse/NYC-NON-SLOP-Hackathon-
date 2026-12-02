@@ -13,3 +13,12 @@ export const PRINTER = /\b(3d ?print(er|ing)?|printer)\b/i
 export function hasBuiltInBody(text: string): boolean {
   return Boolean(findConcept(text)) || [FLYER, EYEWEAR, WEARABLE, VEHICLE, BREWER, PRINTER, LAMP].some((re) => re.test(text))
 }
+
+/**
+ * Families the System view draws with a hand-built body (drones, glasses, bands, rovers,
+ * brewers, printers, lamps). Every other brief, bundled concept names included, gets its
+ * body from the chassis swarm.
+ */
+export function hasProceduralBody(text: string): boolean {
+  return [FLYER, EYEWEAR, WEARABLE, VEHICLE, BREWER, PRINTER, LAMP].some((re) => re.test(text))
+}

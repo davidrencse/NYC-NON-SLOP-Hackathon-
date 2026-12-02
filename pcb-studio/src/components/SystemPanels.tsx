@@ -21,8 +21,10 @@ const usd = (n: number) => `$${n.toFixed(2)}`
 export function ScaleSwitch() {
   const scale = useStudio((s) => s.scale)
   const mode = useStudio((s) => s.mode)
+  const researchOnline = useStudio((s) => s.researchOnline)
   const opts: { id: Scale | 'research'; label: string }[] = [
-    { id: 'research', label: 'Research' },
+    // The research tab needs the Python research server; hide it when that is not running.
+    ...(researchOnline === false ? [] : [{ id: 'research' as const, label: 'Research' }]),
     { id: 'system', label: 'System' },
     { id: 'board', label: 'Board' },
   ]
@@ -120,7 +122,8 @@ function AssemblyRow({
   )
 }
 
-export function SystemLibrary() {
+/** Device list. `embedded` drops its own sidebar frame (it then sits in the swarm sidebar's tab). */
+export function SystemLibrary({ embedded = false }: { embedded?: boolean }) {
   const sys = useStudio((s) => s.system)
   const device = useStudio((s) => s.device)
   const hovered = useStudio((s) => s.hoveredDevice)
@@ -130,8 +133,9 @@ export function SystemLibrary() {
     const item = byId[d.catalogId]
     return !q || `${d.label} ${item.name} ${item.mpn} ${d.port}`.toLowerCase().includes(q.toLowerCase())
   })
+  const Frame = embedded ? 'div' : 'aside'
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-border max-lg:hidden">
+    <Frame className={embedded ? 'flex min-h-0 flex-1 flex-col' : 'flex w-64 shrink-0 flex-col border-r border-border max-lg:hidden'}>
       <div className="flex items-center justify-between px-3 pb-2 pt-3">
         <span className="label-mono">Assembly</span>
         <span className="label-mono tabular">{sys.devices.length + 1}</span>
@@ -157,7 +161,7 @@ export function SystemLibrary() {
           ))}
         </div>
       </div>
-    </aside>
+    </Frame>
   )
 }
 
