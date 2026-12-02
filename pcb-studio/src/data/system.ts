@@ -2,7 +2,7 @@
 // Coordinates in mm, world X right, Z toward the viewer (rover front is -Z).
 import { byId, catalog, type CatalogItem } from './catalog'
 import { WEARABLE, VEHICLE, FLYER, EYEWEAR, BREWER, LAMP, PRINTER } from './bodyPolicy'
-export { hasBuiltInBody as hasHandBuiltBody } from './bodyPolicy'
+export { hasBuiltInBody as hasHandBuiltBody, hasProceduralBody } from './bodyPolicy'
 
 export type Bus = 'power' | 'motor' | 'i2c' | 'gpio' | 'data'
 
@@ -57,6 +57,9 @@ export interface Prim {
   mat: PrimMaterial
   /** Spins about y in the viewer (rotors). */
   spin?: boolean
+  /** Swarm subassembly that built this solid, and its name in exports. */
+  group?: string
+  label?: string
 }
 
 const motor = (id: string, port: string, x: number, z: number, label: string): SystemDevice => ({

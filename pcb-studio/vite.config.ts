@@ -30,7 +30,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), forgeAi(), verifyPlugin(), shopPlugin(), repairPlugin(), advertiseUrl()],
   // The research swarm (forge_research FastAPI) runs on :8000. Its page is shown in the
   // Research tab under /research; its own /api and /static paths are forwarded too.
-  // /api/generate and /api/verify are served by the plugins above and never reach it.
+  // /api/generate, /api/swarm and /api/verify are served by the plugins above and never reach it.
   server: {
     headers: { 'Cache-Control': 'no-store' },
     // Poll so edits from another process show up even when inotify misses them.
@@ -50,7 +50,7 @@ export default defineConfig({
         proxyTimeout: 0,
         bypass(req) {
           const url = req.url ?? ''
-          if (/^\/api\/(generate|verify|repair|shop)(\/|$|\?)/.test(url)) return url
+          if (/^\/api\/(generate|verify|repair|shop|chassis|swarm)(\/|$|\?)/.test(url)) return url
         },
       },
     },

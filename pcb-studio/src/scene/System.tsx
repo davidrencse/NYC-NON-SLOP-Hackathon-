@@ -8,6 +8,7 @@ import { CameraControls, Html } from '@react-three/drei'
 import { byId } from '@/data/catalog'
 import type { Board } from '@/data/board'
 import { BUS_COLOR, type Prim, type PrimMaterial, type SystemDesign, type SystemDevice } from '@/data/system'
+import type { Subassembly, SwarmPlan } from '@/ai/swarmTypes'
 import { routeNets } from '@/pcb/footprint'
 import { getStudio, setStudio, useStudio } from '@/state/studio'
 import { buildDevice } from './devices'
@@ -116,11 +117,28 @@ const PRIM_MAT: Record<PrimMaterial, THREE.Material> = {
   clear: new THREE.MeshPhysicalMaterial({ color: 0xcfd6dd, roughness: 0.2, transparent: true, opacity: 0.22, depthWrite: false }),
 }
 
-/** Arms, rotors, walls and feet described by the system design. */
+const HIGHLIGHT = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, emissive: 0xffffff, emissiveIntensity: 0.28, roughness: 0.45, metalness: 0.15 })
+
+// When each solid first appeared, so solids a swarm agent just delivered grow into place.
+const born = new WeakMap<Prim, number>()
+const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+const easeOutBack = (t: number) => 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2)
+
+/** Arms, rotors, walls and feet described by the system design (or built by the swarm). */
 function Structure({ prims }: { prims: Prim[] }) {
-  const spinners = useRef<(THREE.Mesh | null)[]>([])
+  const meshes = useRef<(THREE.Mesh | null)[]>([])
+  const hover = useStudio((s) => s.swarmHover)
   useFrame((_, dt) => {
-    for (const m of spinners.current) if (m) m.rotation.y += dt * 9
+    const t = performance.now()
+    let fresh = 0
+    for (const p of prims) if (!born.has(p)) born.set(p, calm ? 0 : t + fresh++ * 35)
+    prims.forEach((p, i) => {
+      const m = meshes.current[i]
+      if (!m) return
+      if (p.spin) m.rotation.y += dt * 9
+      const k = Math.min(1, Math.max(0, (t - (born.get(p) ?? 0)) / 520))
+      m.scale.setScalar(k >= 1 ? 1 : Math.max(0.001, easeOutBack(k)))
+    })
   })
   return (
     <group>
@@ -128,11 +146,12 @@ function Structure({ prims }: { prims: Prim[] }) {
         <mesh
           key={i}
           ref={(m) => {
-            if (p.spin) spinners.current[i] = m
+            meshes.current[i] = m
           }}
+          name={p.label ? (p.group ? `${p.group} · ${p.label}` : p.label) : undefined}
           position={p.pos}
           rotation={p.rot ? [(p.rot[0] * Math.PI) / 180, (p.rot[1] * Math.PI) / 180, (p.rot[2] * Math.PI) / 180] : [0, ((p.yaw ?? 0) * Math.PI) / 180, 0]}
-          material={PRIM_MAT[p.mat]}
+          material={hover && p.group === hover ? HIGHLIGHT : PRIM_MAT[p.mat]}
           castShadow
           receiveShadow
         >
@@ -141,6 +160,42 @@ function Structure({ prims }: { prims: Prim[] }) {
       ))}
     </group>
   )
+}
+
+/** Dashed envelope of one subassembly, with its builder's tag. */
+function Envelope({ sa, n, status }: { sa: Subassembly; n: number; status: string }) {
+  const [w, h, d] = sa.size
+  const edges = useMemo(() => new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)), [w, h, d])
+  useEffect(() => () => edges.dispose(), [edges])
+  return (
+    <group position={sa.center}>
+      <lineSegments geometry={edges} userData={{ noExport: true }} onUpdate={(l) => l.computeLineDistances()}>
+        <lineDashedMaterial color="#ffffff" dashSize={4} gapSize={3} transparent opacity={0.45} depthWrite={false} />
+      </lineSegments>
+      <Html position={[0, h / 2 + 8, 0]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+        <div className="forge-tag is-ghost">
+          <span className="forge-tag-n">{String(n).padStart(2, '0')}</span>
+          <span>{sa.name}</span>
+          <span className="forge-tag-sub">{status}</span>
+        </div>
+      </Html>
+    </group>
+  )
+}
+
+/** While the swarm works, show where each builder's piece will go; also the hovered agent's. */
+function SwarmEnvelopes() {
+  const run = useStudio((s) => s.swarm)
+  const hover = useStudio((s) => s.swarmHover)
+  if (!run?.plan) return null
+  const shown = run.plan.subassemblies.flatMap((sa, i) => {
+    const agent = run.agents.find((a) => a.id === `build:${sa.id}`)
+    const working = run.status === 'running' && (!agent || agent.status === 'queued' || agent.status === 'running')
+    if (!working && hover !== sa.id) return []
+    const status = !working ? 'envelope' : agent?.status === 'running' ? (agent.round ? 'revising' : 'building') : 'queued'
+    return [<Envelope key={sa.id} sa={sa} n={i + 1} status={status} />]
+  })
+  return <group userData={{ noExport: true }}>{shown}</group>
 }
 
 function Standoffs({ board, height }: { board: Board; height: number }) {
@@ -364,13 +419,18 @@ const HERO_TARGET = new THREE.Vector3(0, -6, 0)
  * frame) can reach well past the base plate, so the camera backs off to fit them.
  * Systems without a structure (rover, wristband) keep the fixed pose.
  */
-function heroPose(sys: SystemDesign): { pos: THREE.Vector3; target: THREE.Vector3 } {
-  if (!sys.structure?.length) return { pos: HERO, target: HERO_TARGET }
+function heroPose(sys: SystemDesign, plan: SwarmPlan | null = null): { pos: THREE.Vector3; target: THREE.Vector3 } {
+  if (!sys.structure?.length && !plan) return { pos: HERO, target: HERO_TARGET }
   const box = new THREE.Box3()
-  for (const p of sys.structure) {
+  for (const p of sys.structure ?? []) {
     const half = p.shape === 'box' ? Math.max(...p.size) / 2 : Math.max(p.size[0], p.size[1] / 2)
     box.expandByPoint(new THREE.Vector3(p.pos[0] - half, p.pos[1] - half, p.pos[2] - half))
     box.expandByPoint(new THREE.Vector3(p.pos[0] + half, p.pos[1] + half, p.pos[2] + half))
+  }
+  // The swarm's envelopes frame the product before its solids arrive.
+  for (const sa of plan?.subassemblies ?? []) {
+    box.expandByPoint(new THREE.Vector3(sa.center[0] - sa.size[0] / 2, sa.center[1] - sa.size[1] / 2, sa.center[2] - sa.size[2] / 2))
+    box.expandByPoint(new THREE.Vector3(sa.center[0] + sa.size[0] / 2, sa.center[1] + sa.size[1] / 2, sa.center[2] + sa.size[2] / 2))
   }
   const radius = box.getSize(new THREE.Vector3()).length() / 2
   const dist = radius * 3
@@ -379,7 +439,7 @@ function heroPose(sys: SystemDesign): { pos: THREE.Vector3; target: THREE.Vector
   return { pos: target.clone().addScaledVector(HERO.clone().normalize(), dist), target }
 }
 
-function SystemCamera({ sys, groups, root }: { sys: SystemDesign; groups: React.RefObject<Map<string, THREE.Group>>; root: React.RefObject<THREE.Group | null> }) {
+function SystemCamera({ sys, groups, root, plan }: { sys: SystemDesign; groups: React.RefObject<Map<string, THREE.Group>>; root: React.RefObject<THREE.Group | null>; plan: SwarmPlan | null }) {
   const controls = useRef<CameraControls>(null)
   const gl = useThree((t) => t.gl)
   const device = useStudio((s) => s.device)
@@ -388,9 +448,11 @@ function SystemCamera({ sys, groups, root }: { sys: SystemDesign; groups: React.
   const touring = useStudio((s) => s.touring)
   const intro = useRef(true)
   const diving = useRef(false)
-  const pcbCentre = useMemo(() => new THREE.Vector3(0, sys.pcbHeight, 0), [sys])
+  // Keyed on the design's devices, not the whole system: swarm pieces arriving one by one
+  // must not replay the intro crane shot.
+  const pcbCentre = useMemo(() => new THREE.Vector3(0, sys.pcbHeight, 0), [sys.pcbHeight, sys.devices]) // eslint-disable-line react-hooks/exhaustive-deps
   const lastView = useRef(view)
-  const hero = useMemo(() => heroPose(sys), [sys])
+  const hero = useMemo(() => heroPose(sys, plan), [sys, plan])
   const goHero = (c: CameraControls) => c.setLookAt(hero.pos.x, hero.pos.y, hero.pos.z, hero.target.x, hero.target.y, hero.target.z, true)
 
   // entry: continue from the board camera if we zoomed out of it, else a crane shot
@@ -551,6 +613,7 @@ function SystemCamera({ sys, groups, root }: { sys: SystemDesign; groups: React.
 
 export function SystemRoot() {
   const sys = useStudio((s) => s.system)
+  const plan = useStudio((s) => s.swarm?.plan ?? null)
   const root = useRef<THREE.Group>(null)
   const groups = useRef(new Map<string, THREE.Group>())
   const pcbRef = () => root.current?.getObjectByName('system-pcb') ?? null
@@ -569,7 +632,8 @@ export function SystemRoot() {
         ))}
         <Cables sys={sys} groups={groups} pcb={pcbRef} />
       </group>
-      <SystemCamera sys={sys} groups={groups} root={root} />
+      <SwarmEnvelopes />
+      <SystemCamera sys={sys} groups={groups} root={root} plan={plan} />
       <ExportBridge root={root} />
     </>
   )

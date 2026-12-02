@@ -1,0 +1,10 @@
+{
+  "name": "forge",
+  "private": true,
+  "description": "FORGE studio: the chassis swarm, 3D system view and PCB studio (pcb-studio/). The research swarm (forge_research, Python) runs separately on :8000.",
+  "scripts": {
+    "dev": "npm --prefix pcb-studio install --no-audit --no-fund && npm --prefix pcb-studio run dev --",
+    "start": "cd pcb-studio && bun install && bun --bun ./node_modules/vite/bin/vite.js --host 0.0.0.0 --port ${PORT:-3000} --strictPort",
+    "test": "cd pcb-studio && node --test tests/*.test.ts"
+  }
+}

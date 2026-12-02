@@ -4,6 +4,7 @@ import { defaultSystem, systemFromPrompt, type SystemDesign } from '@/data/syste
 import type { Verification } from '@/verify/types'
 import { byId } from '@/data/catalog'
 import type { OfferMatchKind, ShopOffer, ShopSearchEntry } from '@/data/shop'
+import type { SwarmRun } from '@/ai/swarm'
 
 export type { OfferMatchKind, ShopOffer, ShopSearchEntry }
 
@@ -20,7 +21,13 @@ export interface HistoryEntry {
 export interface StudioState {
   scale: Scale // 'system' = whole assembly, 'board' = the custom PCB
   mode: 'research' | 'engineer' // research swarm (friend's FastAPI app) or the PCB studio
+  /** Whether the research server (:8000, proxied at /research) answered. null while probing. */
+  researchOnline: boolean | null
   pendingPrompt: string | null // board brief waiting for the Gemini prompt bar to run
+  brief: string | null // last brief submitted in the prompt bar
+  swarm: SwarmRun | null // latest chassis swarm run (src/ai/swarm.ts)
+  swarmHover: string | null // subassembly id highlighted in the 3D view
+  sidebarTab: 'swarm' | 'assembly' // left panel at system scale
   system: SystemDesign
   device: string | null // selected system device id
   hoveredDevice: string | null
@@ -108,7 +115,12 @@ let state: StudioState = {
   // A fresh load or refresh always starts on the research front page. Only a brief
   // handed over in the URL opens the studio directly.
   mode: new URLSearchParams(location.search).has('brief') ? 'engineer' : 'research',
+  researchOnline: null,
   pendingPrompt: briefFromUrl(),
+  brief: briefFromUrl(),
+  swarm: null,
+  swarmHover: null,
+  sidebarTab: 'swarm',
   system: briefFromUrl() ? systemFromPrompt(briefFromUrl()!) : defaultSystem,
   device: null,
   hoveredDevice: null,
@@ -174,11 +186,23 @@ window.addEventListener('popstate', () => {
   const q = new URLSearchParams(location.search)
   fromHistory = true
   setStudio({
-    mode: q.get('mode') === 'engineer' ? 'engineer' : 'research',
+    mode: q.get('mode') === 'engineer' || state.researchOnline === false ? 'engineer' : 'research',
     scale: q.get('scale') === 'board' ? 'board' : 'system',
   })
   fromHistory = false
 })
+
+/**
+ * The research server is optional: the studio runs without it (for example in a hosted
+ * preview). Offline, open the studio in place instead of pushing a history entry.
+ */
+export function setResearchOnline(online: boolean) {
+  if (online) return setStudio({ researchOnline: true })
+  fromHistory = true
+  setStudio({ researchOnline: false, mode: 'engineer' })
+  fromHistory = false
+  syncUrl(false)
+}
 
 export function commitBoardEdit(
   updater: (draft: Board) => void,

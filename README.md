@@ -27,9 +27,34 @@ cd pcb-studio && npm install && npm run dev                      # studio on :51
 
 ### Local 3D assemblies
 
-The engineering studio builds procedural 3D assemblies locally in the System view. Built-in shapes include a four-wheel rover, wristband, quadcopter, hexacopter, octocopter, and smart glasses. Existing procedural bodies and bundled product models are preserved and bypass Gemini body generation. For unmatched briefs, Gemini designs a custom body from bounded primitive solids around the catalog peripherals when a Gemini key is configured; the browser builds and renders that geometry. Catalog peripheral meshes remain unchanged. Without a key or when generation fails, the studio shows the local mounting plate or enclosure and reports the fallback. Built-in assemblies require no 3D-generation API key. Use the existing Export menu to download the assembly as GLB or other supported formats. Custom bodies use boxes, cylinders, rings and spheres rather than unrestricted generated meshes.
+The engineering studio builds procedural 3D assemblies locally in the System view. Built-in shapes include a four-wheel rover, wristband, quadcopter, hexacopter, octocopter, smart glasses, a coffee brewer, a 3D printer and a desk lamp. Every other brief gets its body from the chassis swarm. Catalog peripheral meshes remain unchanged. Use the Export menu to download the assembly as GLB, STL or OBJ; swarm solids are named `<subassembly> · <part>` in the export.
 
-Custom body generation runs in the background independently of board completion. The chassis endpoint uses `GEMINI_CHASSIS_MODEL`, then `GEMINI_FAST_MODEL`, with the configured fast-model default as fallback. It makes one attempt with a 20-second deadline; the local preview stays available if that expires. Successful designs are cached in server memory for 30 minutes (up to 128 entries), and identical requests in flight share one call. Cache keys include the model, brief, layout and credential identity. Responses expose `Server-Timing` and `X-Forge-Chassis-Cache` for latency checks. Modal product workers also cache the Gemini design on their volume before checking/building the mesh, so repeated jobs can skip both inference and CAD generation. Redeploy the Modal worker to apply worker changes; live cloud latency has not been benchmarked.
+### Chassis swarm
+
+Type any product into the prompt bar (for example *a smart bird feeder that photographs visiting birds*). A swarm of agents designs its chassis and 3D body around the PCB and catalog devices. The **Swarm** tab in the left panel shows each agent working. The model assembles in the 3D view as pieces arrive.
+
+| Agent | Kind | What it does |
+| --- | --- | --- |
+| Architect | model | Splits the product into 3 to 6 subassemblies, each with a bounding envelope |
+| Builders | model, one per subassembly, all in parallel | Model their piece from boxes, cylinders, rings and spheres, staying inside their envelope |
+| Integrator | deterministic | Moves loose pieces up to 80 mm to touch the nearest attached solid |
+| Fit inspector | deterministic | Checks that every piece connects to the PCB or devices, stays inside its envelope, and keeps opaque solids out of the PCB. Scores the fit out of 100 |
+| Critic | model | Reviews the assembled geometry report and names up to 3 fixes |
+| Repair builders | model | Round 1 applies the critic's fixes and fit errors. Round 2 handles remaining fit errors |
+
+While a builder works, its envelope shows as a dashed box with its tag. Hover an agent in the panel to highlight its piece. A builder that returns unusable geometry is replaced by deterministic stand-in solids, and the panel marks that agent. Briefs with a hand-built body keep it, and **Design with the swarm** replaces it on request.
+
+The server route is `POST /api/swarm` (`pcb-studio/server/swarm.ts`). It streams NDJSON events: `start`, `agent`, `plan`, `parts`, `inspection`, `critique`, `model` and `error`. The geometry checks and the offline agents live in `pcb-studio/src/ai/swarmGeometry.ts`. Engine selection:
+
+1. **Gemini** when a key is entered in setup or `GEMINI_API_KEY` is set. The model is `GEMINI_SWARM_MODEL`, then `GEMINI_CHASSIS_MODEL`, then the fast model.
+2. **Santai AI** when the app runs on Santai Hub (`SANTAI_AI_BASE_URL`). The model and billing are set in the publish panel under **App AI model**. Calls go through `pcb-studio/server/ai.ts`.
+3. **Offline** otherwise, or when **Offline** is clicked. Deterministic agents build a labelled enclosure from the layout and brief keywords.
+
+On Santai AI, a full run takes about 12 to 20 seconds. Two swarms can run at once, and each has a 3-minute deadline. If the model service gives no answer within 40 seconds, the rest of that run switches to the offline agents, and the panel says so.
+
+The older single-call `POST /api/chassis` endpoint is kept for existing callers. It uses `GEMINI_CHASSIS_MODEL`, then `GEMINI_FAST_MODEL`, makes one attempt with a 20-second deadline, and caches successful designs in memory for 30 minutes (up to 128 entries). Modal product workers also cache the Gemini design on their volume before checking or building the mesh. Redeploy the Modal worker to apply worker changes.
+
+From the repository root, `npm run dev` installs and starts the studio, and `npm test` runs its tests. Without the Python research server on :8000, the studio opens directly and the Research tab is hidden.
 
 The **Research** tab in the studio shows the research swarm from port 8000. **Engineer PCB** on a finished research run sends the brief and the selected parts to the PCB studio, which generates a board for them. Set `GEMINI_API_KEY` (or `GEMINI_API_KEY_FILE`) before `npm run dev` to enable board generation. Lean proofs need `elan`; see `pcb-studio/verify/README.md`.
 

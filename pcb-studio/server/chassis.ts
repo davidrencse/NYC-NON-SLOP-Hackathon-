@@ -52,20 +52,26 @@ const vec = (v: unknown, limit: number): [number, number, number] | null => {
   return out.some(Number.isNaN) ? null : (out as [number, number, number])
 }
 
+/** One well-formed solid, or null. Shared with the swarm (server/swarm.ts). */
+export function cleanPart(p: Record<string, unknown> | null | undefined) {
+  const shape = SHAPES.find((s) => s === p?.shape)
+  const mat = MATS.find((m) => m === p?.mat)
+  const size = vec(p?.size, 800)
+  const pos = vec(p?.pos, 600)
+  if (!shape || !mat || !size || !pos || size[0] <= 0) return null
+  if (shape !== 'sphere' && size[1] <= 0) return null
+  if (shape === 'box' && size[2] <= 0) return null
+  if (shape === 'ring' && size[1] >= size[0]) return null
+  return { shape, mat, size, pos, rot: vec(p?.rot, 360) ?? undefined, spin: p?.spin === true || undefined }
+}
+
 /** Keep only well-formed parts, so a bad model answer can never break the viewer. */
 export function cleanParts(raw: unknown) {
   const list = Array.isArray((raw as { parts?: unknown })?.parts) ? (raw as { parts: unknown[] }).parts : []
   const parts = []
   for (const p of list.slice(0, 120) as Record<string, unknown>[]) {
-    const shape = SHAPES.find((s) => s === p?.shape)
-    const mat = MATS.find((m) => m === p?.mat)
-    const size = vec(p?.size, 800)
-    const pos = vec(p?.pos, 600)
-    if (!shape || !mat || !size || !pos || size[0] <= 0) continue
-    if (shape !== 'sphere' && size[1] <= 0) continue
-    if (shape === 'box' && size[2] <= 0) continue
-    if (shape === 'ring' && size[1] >= size[0]) continue
-    parts.push({ shape, mat, size, pos, rot: vec(p?.rot, 360) ?? undefined, spin: p?.spin === true || undefined })
+    const part = cleanPart(p)
+    if (part) parts.push(part)
   }
   return parts
 }
